@@ -1,0 +1,15 @@
+# Salida de compilación de Zephyr (se regenera con west build)
+**/build/
+**/build*/
+
+# Python
+.venv/
+__pycache__/
+
+# Editores
+.vscode/
+*.swp
+*~
+
+# Credenciales (por ejemplo, Wi-Fi en la fase 2): nunca subirlas
+**/secrets.conf

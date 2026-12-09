@@ -1,0 +1,76 @@
+/*
+ * PetFeed — nodo sensor (ESP32-C6).
+ * Este overlay se aplica solo al compilar para esp32c6_devkitc/esp32c6/hpcore
+ * (sirve también para DevKitM-1 y Super Mini, igual que en el curso).
+ *
+ * Conexiones (resumen; el detalle está en petfeed/docs/guia-paso-a-paso.md):
+ *   HX711  VCC -> 3V3     GND -> GND     DT -> GPIO18     SCK -> GPIO19
+ *   Pot.   pata 1 -> 3V3  pata 3 -> GND  pata central (cursor) -> GPIO2 (ADC1_CH2)
+ *   Celda  rojo -> E+  negro -> E-  blanco -> A-  verde -> A+   (en el módulo HX711)
+ */
+
+#include <zephyr/dt-bindings/adc/adc.h>
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <zephyr/dt-bindings/led/led.h>
+
+/ {
+	aliases {
+		led-strip = &led_strip;
+	};
+
+	/* "zephyr,user" es un nodo libre para que la aplicación declare sus propios
+	 * pines y canales sin necesitar un driver en Zephyr (no hay driver de HX711).
+	 */
+	zephyr,user {
+		/* Potenciómetro: canal 2 del ADC1 = GPIO2 en el ESP32-C6 */
+		io-channels = <&adc0 2>;
+
+		/* HX711: DT (dato, entrada) y SCK (reloj, salida) */
+		hx711-dout-gpios = <&gpio0 18 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
+		hx711-sck-gpios = <&gpio0 19 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+&adc0 {
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	channel@2 {
+		reg = <2>;
+		/* GAIN_1_4 = atenuación de 12 dB: permite medir de 0 V hasta ~3.3 V */
+		zephyr,gain = "ADC_GAIN_1_4";
+		zephyr,reference = "ADC_REF_INTERNAL";
+		zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+		zephyr,resolution = <12>;
+	};
+};
+
+/* ---- LED RGB WS2812 en GPIO8 (copiado del overlay de los labs) ---- */
+&i2s_default {
+	group1 {
+		pinmux = <I2S_O_SD_GPIO8>;
+	};
+};
+
+i2s_led: &i2s {
+	status = "okay";
+
+	dmas = <&dma 3>;
+	dma-names = "tx";
+
+	led_strip: ws2812@0 {
+		compatible = "worldsemi,ws2812-i2s";
+
+		reg = <0>;
+		chain-length = <1>;
+		color-mapping = <LED_COLOR_ID_GREEN
+				 LED_COLOR_ID_RED
+				 LED_COLOR_ID_BLUE>;
+		reset-delay = <500>;
+	};
+};
+
+&dma {
+	status = "okay";
+};
