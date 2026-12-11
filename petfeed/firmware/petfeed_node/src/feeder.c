@@ -34,6 +34,7 @@ LOG_MODULE_REGISTER(feeder, LOG_LEVEL_INF);
 static struct k_spinlock lock;
 static enum feeder_state state = FEEDER_IDLE;
 static float target_g, start_g;
+static float last_served_g;   /* gramos servidos en el último dispensado */
 static int64_t start_ms;
 static bool log_samples;
 
@@ -49,6 +50,7 @@ static struct result finish(const char *why, float served, int64_t now)
 	struct result r = { why, served, target_g, (now - start_ms) / 1000.0f };
 
 	state = FEEDER_IDLE;
+	last_served_g = served;
 	return r;
 }
 
@@ -115,8 +117,10 @@ static void sampler(void *p1, void *p2, void *p3)
 		step_dispense(&b, &h);
 
 		if (log_samples) {
-			LOG_INF("plato: %7.1f g (raw %d) | tolva: %5.1f %% = %6.0f g (%d mV)",
-				(double)b.grams, b.raw, (double)h.percent, (double)h.grams, h.mv);
+			/* Sin calibrar, el "peso" son cuentas sobre la tara, no gramos */
+			LOG_INF("plato: %7.1f %s (raw %d) | tolva: %5.1f %% = %6.0f g (%d mV)",
+				(double)b.grams, scale_get_factor() != 0.0f ? "g" : "cuentas",
+				b.raw, (double)h.percent, (double)h.grams, h.mv);
 		}
 
 		next += SAMPLE_MS;
@@ -126,6 +130,49 @@ static void sampler(void *p1, void *p2, void *p3)
 
 /* Prioridad 10, como el sampler del lab 4 */
 K_THREAD_DEFINE(sampler_tid, 3072, sampler, NULL, NULL, NULL, 10, 0, 0);
+
+/* ====================== API usada por el shell y por CoAP ====================== */
+
+int feeder_dispense(float g)
+{
+	struct bowl b = scale_get();
+	struct hopper h = hopper_get();
+	int rc = 0;
+
+	if (g <= 0.0f || g > DISPENSE_MAX_G) {
+		return -EINVAL;      /* porción fuera de rango */
+	}
+	if (scale_get_factor() == 0.0f || !b.valid) {
+		return -EAGAIN;      /* báscula sin calibrar o sin lectura */
+	}
+	if (!h.valid || h.percent < HOPPER_MIN_PCT) {
+		return -ENODATA;     /* tolva vacía */
+	}
+
+	K_SPINLOCK(&lock) {
+		if (state == FEEDER_DISPENSING) {
+			rc = -EBUSY;  /* ya hay uno en curso */
+		} else {
+			state = FEEDER_DISPENSING;
+			target_g = g;
+			start_g = b.grams;
+			start_ms = k_uptime_get();
+		}
+	}
+	if (rc == 0) {
+		led_show(FEEDER_DISPENSING, h.percent);
+		LOG_INF("Dispensando %.1f g (plato en %.1f g)", (double)g, (double)b.grams);
+	}
+	return rc;
+}
+
+void feeder_status(enum feeder_state *st, float *last_g)
+{
+	K_SPINLOCK(&lock) {
+		*st = state;
+		*last_g = last_served_g;
+	}
+}
 
 /* ============================ Comandos de shell ============================ */
 
@@ -218,45 +265,33 @@ static int cmd_factor(const struct shell *sh, size_t argc, char **argv)
 
 static int cmd_dispense(const struct shell *sh, size_t argc, char **argv)
 {
-	struct bowl b = scale_get();
-	struct hopper h = hopper_get();
 	float g;
-	int rc = 0;
+	int rc;
 
-	if (parse_float(argv[1], &g) < 0 || g <= 0.0f || g > DISPENSE_MAX_G) {
+	if (parse_float(argv[1], &g) < 0) {
+		g = -1.0f;
+	}
+	rc = feeder_dispense(g);
+
+	switch (rc) {
+	case 0:
+		shell_print(sh, "Dispensando %.1f g. LED blanco = motor encendido.", (double)g);
+		shell_print(sh, "Simulación: echa comida en el plato hasta que el LED cambie.");
+		break;
+	case -EINVAL:
 		shell_error(sh, "Uso: petfeed dispense <gramos, 1..%.0f>", (double)DISPENSE_MAX_G);
-		return -EINVAL;
-	}
-	if (scale_get_factor() == 0.0f || !b.valid) {
+		break;
+	case -EAGAIN:
 		shell_error(sh, "Primero calibra la báscula: petfeed cal <g>");
-		return -EAGAIN;
-	}
-	if (!h.valid || h.percent < HOPPER_MIN_PCT) {
-		shell_error(sh, "Tolva vacía (%.0f %%): gira el potenciómetro para \"llenarla\"",
-			    (double)h.percent);
-		return -ENODATA;
-	}
-
-	K_SPINLOCK(&lock) {
-		if (state == FEEDER_DISPENSING) {
-			rc = -EBUSY;
-		} else {
-			state = FEEDER_DISPENSING;
-			target_g = g;
-			start_g = b.grams;
-			start_ms = k_uptime_get();
-		}
-	}
-	if (rc < 0) {
+		break;
+	case -ENODATA:
+		shell_error(sh, "Tolva vacía: gira el potenciómetro para \"llenarla\"");
+		break;
+	case -EBUSY:
 		shell_error(sh, "Ya hay un dispensado en curso (petfeed cancel para pararlo)");
-		return rc;
+		break;
 	}
-
-	led_show(FEEDER_DISPENSING, h.percent);
-	shell_print(sh, "Dispensando %.1f g (plato en %.1f g). LED blanco = motor encendido.",
-		    (double)g, (double)b.grams);
-	shell_print(sh, "Simulación: echa comida en el plato hasta que el LED cambie.");
-	return 0;
+	return rc;
 }
 
 static int cmd_cancel(const struct shell *sh, size_t argc, char **argv)

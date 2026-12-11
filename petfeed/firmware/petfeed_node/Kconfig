@@ -1,0 +1,15 @@
+# Credenciales DTLS-PSK del dashboard NutriPaw (mismo esquema que lab6_secure).
+# Se pueden cambiar sin tocar el código: west build ... -- -DCONFIG_LAB_PSK=\"otra\"
+
+config LAB_PSK
+	string "DTLS pre-shared key"
+	default "nutripaw-2026"
+	help
+	  Clave que deben tener todos los clientes CoAPS (el dashboard, el Border
+	  Router, el comando "coaps" de otra placa).
+
+config LAB_PSK_ID
+	string "DTLS PSK identity"
+	default "soilsense-pilot"
+
+source "Kconfig.zephyr"

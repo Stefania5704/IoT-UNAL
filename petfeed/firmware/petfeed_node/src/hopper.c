@@ -63,6 +63,9 @@ int hopper_sample(void)
 		rc = adc_read_dt(&pot, &seq);
 		if (rc < 0) {
 			LOG_WRN("Lectura del ADC falló (%d)", rc);
+			K_SPINLOCK(&lock) {
+				last.ok = false;
+			}
 			return rc;
 		}
 		sum += buf;
@@ -72,6 +75,9 @@ int hopper_sample(void)
 	mv = sum / N_AVG;
 	rc = adc_raw_to_millivolts_dt(&pot, &mv);
 	if (rc < 0) {
+		K_SPINLOCK(&lock) {
+			last.ok = false;
+		}
 		return rc;
 	}
 
@@ -81,6 +87,8 @@ int hopper_sample(void)
 
 	K_SPINLOCK(&lock) {
 		last.valid = true;
+		/* Plausible: el cursor solo puede estar entre 0 y 3.3 V (con margen) */
+		last.ok = mv >= 0 && mv <= 3500;
 		last.mv = mv;
 		last.percent = pct;
 		last.grams = pct * HOPPER_CAPACITY_G / 100.0f;

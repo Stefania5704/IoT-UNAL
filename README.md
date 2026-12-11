@@ -18,7 +18,7 @@ Universidad Nacional de Colombia · Sede Manizales · Ingeniería Electrónica
 
 | Proyecto | Descripción | Hardware | Estado |
 |---|---|---|---|
-| [🐾 PetFeed](petfeed/) | Dispensador de comida para mascotas: báscula con celda de carga, tolva simulada y envío de datos a otra placa | ESP32-C6, HX711, celda de 500 g, potenciómetro, ESP32-C3 | 🟡 Fase 1 · sensores |
+| [🐾 PetFeed](petfeed/) | Dispensador de comida para mascotas: báscula con celda de carga, tolva simulada y página web con los datos | 3× ESP32-C6, ESP32-C3, HX711, celda de 500 g, potenciómetro | 🟡 Fase 1 en placa · fase 2 diseñada |
 
 <!-- Para agregar un proyecto o laboratorio nuevo: crea su carpeta y añade una fila a esta tabla. -->
 

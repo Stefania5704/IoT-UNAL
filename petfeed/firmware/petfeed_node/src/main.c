@@ -12,6 +12,8 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/drivers/led_strip.h>
+#include <openthread.h>
+#include <openthread/thread.h>
 
 #include "app.h"
 
@@ -60,13 +62,33 @@ void led_show(enum feeder_state st, float hopper_percent)
 	}
 }
 
+/* Avisa en el log cada vez que cambia el rol en la red Thread
+ * (disabled -> detached -> child / router / leader)
+ */
+static void ot_state_changed(otChangedFlags flags, void *user_data)
+{
+	if (flags & OT_CHANGED_THREAD_ROLE) {
+		otDeviceRole r = otThreadGetDeviceRole(openthread_get_default_instance());
+
+		LOG_INF("Rol Thread: %s", otThreadDeviceRoleToString(r));
+	}
+}
+
+static struct openthread_state_changed_callback ot_state_cb = {
+	.otCallback = ot_state_changed,
+};
+
 int main(void)
 {
 	if (!device_is_ready(strip)) {
 		LOG_ERR("LED RGB no disponible");
 	}
+	openthread_state_changed_callback_register(&ot_state_cb);
+	coaps_server_start();
 
 	LOG_INF("PetFeed nodo sensor listo. Comandos: \"petfeed stats\", \"petfeed log on\", "
 		"\"petfeed cal <g>\", \"petfeed dispense <g>\"");
+	LOG_INF("Nodo C NutriPaw: CoAPS /status y /telemetry/status (también /pet/bowl, "
+		"/pet/hopper, /act/dispense). La red Thread se configura con \"ot ...\"");
 	return 0;
 }

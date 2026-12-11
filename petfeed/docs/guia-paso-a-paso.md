@@ -182,6 +182,21 @@ encendido:
 4. Copia ese `#define` en `src/scale.c` (reemplaza el `0.0f`), compila y flashea otra vez.
 5. Comprueba: quita y pon el peso; `petfeed stats` debe mostrar ~0 g y ~200 g.
 
+**Antes de calibrar, deja la placa encendida 3–5 minutos** y haz la tara justo antes de
+`cal`. Al calentarse, la lectura en vacío se corre un poco (deriva). En las primeras pruebas
+se corrió ~450 cuentas en 5 minutos, que es normal en estas celdas.
+
+**Si no tienes un objeto de peso conocido, usa agua:** 1 mL de agua pesa ≈ 1 g.
+
+1. Pon un vaso **vacío** en el plato y escribe `petfeed tare`. El vaso queda descontado.
+2. Mide 200 mL de agua con una jeringa (por ejemplo, 10 veces 20 mL) o una taza medidora, y
+   viértelos en el vaso.
+3. Escribe `petfeed cal 200`.
+
+La precisión depende de lo bien que midas el agua: una jeringa da mejor resultado que una
+taza. También sirve un producto sellado que diga su peso neto, sabiendo que el empaque le
+suma unos gramos.
+
 ### 5.4 Simular un dispensado
 
 ```
@@ -234,3 +249,96 @@ potenciómetro al mínimo) el dispensado se rechaza. `petfeed cancel` lo detiene
 | La tolva no llega a 0 % o 100 % | El pot no llega a los extremos de voltaje | Mira los mV en los extremos y ajusta `POT_MV_EMPTY` / `POT_MV_FULL` |
 | La tolva no cambia al girar | El cursor no está en GPIO2 | La pata central va a GPIO2 |
 | No sale nada por la consola (Super Mini) | Compilado sin `usb_console` | Usa el comando de la Super Mini (sección 4) |
+
+## 8. Fase 2a: unir el nodo a la red Thread
+
+Desde la fase 2a el firmware incluye **OpenThread** (comandos `ot ...`) y un **servidor
+CoAP** con tres recursos: `/pet/bowl`, `/pet/hopper` y `/act/dispense`.
+
+### 8.1 Entrar a la red
+
+Todas las placas de la red deben tener **el mismo dataset**: canal, PAN ID, Extended PAN ID,
+clave de red y prefijo. Escribe los comandos uno por uno en el monitor (`uart:~$`). Cada uno
+debe responder `Done`:
+
+```text
+ot thread stop
+ot ifconfig down
+ot dataset clear
+ot dataset channel <canal>
+ot dataset panid <0x....>
+ot dataset extpanid <16 hex>
+ot dataset networkkey <32 hex>
+ot dataset meshlocalprefix <prefijo>::
+ot dataset commit active
+ot ifconfig up
+ot thread start
+```
+
+| Comando | Qué hace |
+|---|---|
+| `ot thread stop` / `ot ifconfig down` | Apaga Thread y la interfaz de radio para poder cambiar la configuración |
+| `ot dataset clear` | Borra el borrador del dataset |
+| `ot dataset channel` | Canal 802.15.4 (11–26). Todas las placas en el mismo |
+| `ot dataset panid` / `extpanid` | Identificadores de la red, como el "nombre" del Wi-Fi |
+| `ot dataset networkkey` | Clave de 128 bits que cifra la red, como la contraseña del Wi-Fi |
+| `ot dataset meshlocalprefix` | Prefijo IPv6 de las direcciones internas de la red |
+| `ot dataset commit active` | Guarda el borrador como dataset activo (queda en la flash) |
+| `ot ifconfig up` / `ot thread start` | Enciende la radio y se une a la red, o la crea si nadie la tiene |
+
+⚠️ **No subas la clave de red a GitHub.** Es la contraseña de su red Thread.
+
+### 8.2 Comprobar
+
+```text
+ot state        → child, router o leader (si dice detached, aún no encuentra a nadie)
+ot ipaddr       → direcciones IPv6 del nodo
+```
+
+En el log también aparece `Rol Thread: ...` cada vez que cambia. La dirección que conviene
+compartir con las otras placas es la que empieza con el prefijo mesh-local y **no** contiene
+`ff:fe00` (la ML-EID, que no cambia aunque cambie el rol).
+
+### 8.3 Nodo C para el dashboard NutriPaw (CoAPS)
+
+El servidor del nodo es **CoAPS**: CoAP cifrado con DTLS 1.2 y una clave precompartida
+(PSK), en el **puerto UDP 5684**, igual que el Lab 6.
+
+| Dato | Valor (en `Kconfig`) |
+|---|---|
+| Identidad PSK | `soilsense-pilot` |
+| Clave PSK | `nutripaw-2026` (hex `6e757472697061772d32303236`) |
+
+Recurso para el dashboard: **`/status`** (también responde en **`/telemetry/status`**),
+`GET` y Observe, CBOR (Content-Format 60):
+
+```text
+{"plate_g": 49.1, "tank_g": 1875.0, "hx711_cal": true, "pot_ok": true, "dispensing": false}
+```
+
+| Llave | Qué es |
+|---|---|
+| `plate_g` | Peso del plato (gramos; si `hx711_cal` es `false`, son cuentas sin calibrar) |
+| `tank_g` | Comida en la tolva, en gramos (potenciómetro) |
+| `hx711_cal` | `true` si la báscula está calibrada **y** el HX711 entregó una lectura en los últimos 3 s |
+| `pot_ok` | `true` si la última lectura del ADC del potenciómetro fue correcta |
+| `dispensing` | `true` mientras hay un dispensado en curso |
+
+Siguen disponibles `/pet/bowl`, `/pet/hopper` y `/act/dispense`, y `GET /.well-known/core`
+lista todos los recursos.
+
+### 8.4 Probar desde otra placa
+
+⚠️ Con CoAPS, **`ot coap get` ya no funciona**: no cifra. Hay que usar el comando `coaps`,
+que viene en este firmware y en los del Lab 6. La otra placa debe tener **la misma PSK**:
+
+```text
+coaps get <IPv6 del nodo C> status
+coaps get <IPv6 del nodo C> .well-known/core
+```
+
+Cada comando imprime cuánto tardó el handshake DTLS, el código (`2.05`) y el payload en
+hexadecimal. En el monitor del nodo C aparece `GET /status desde ...: 2.05`.
+
+Si la otra placa tiene otra PSK, cámbiala sin recompilar con `coaps key nutripaw-2026`.
+

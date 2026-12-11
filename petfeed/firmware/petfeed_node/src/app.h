@@ -30,6 +30,7 @@ void scale_stats(uint32_t *reads, uint32_t *failed);
 
 struct hopper {
 	bool valid;
+	bool ok;         /* false si la última lectura del ADC falló */
 	int32_t mv;      /* voltaje del cursor del potenciómetro */
 	float percent;   /* 0..100 % de llenado simulado */
 	float grams;     /* comida restante simulada (percent * capacidad) */
@@ -48,5 +49,17 @@ enum feeder_state {
 
 /* Pide al LED que muestre el estado actual */
 void led_show(enum feeder_state st, float hopper_percent);
+
+/* Empieza un dispensado de g gramos. 0 = empezó; -EINVAL fuera de rango (1..400 g);
+ * -EAGAIN báscula sin calibrar; -ENODATA tolva vacía; -EBUSY ya hay uno en curso.
+ * La usan el comando "petfeed dispense" y el recurso CoAP /act/dispense.
+ */
+int feeder_dispense(float g);
+
+/* Estado actual y gramos servidos en el último dispensado */
+void feeder_status(enum feeder_state *st, float *last_g);
+
+/* Registra la PSK y arranca el servidor CoAPS (UDP 5684). Se llama desde main() */
+int coaps_server_start(void);
 
 #endif

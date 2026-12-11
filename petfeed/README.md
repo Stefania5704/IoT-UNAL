@@ -9,7 +9,7 @@
 ![ESP32-C6](https://img.shields.io/badge/MCU-ESP32--C6-E7352C)
 ![Zephyr](https://img.shields.io/badge/RTOS-Zephyr-7929D2)
 ![HX711](https://img.shields.io/badge/Sensor-HX711%20%2B%20celda%20500%20g-0F6E56)
-![Estado](https://img.shields.io/badge/estado-fase%201%20%C2%B7%20sensores-EF9F27)
+![Estado](https://img.shields.io/badge/estado-fase%201%20en%20placa%20%C2%B7%20fase%202%20dise%C3%B1ada-EF9F27)
 
 </div>
 
@@ -33,15 +33,15 @@
 ## 🐶 ¿Qué es PetFeed?
 
 PetFeed simula un dispensador de comida para mascotas conectado. La idea es que el sistema
-sepa **cuánta comida sirvió** y **cuánta le queda guardada**, y que pueda avisarlo a otro
-dispositivo.
+sepa **cuánta comida sirvió** y **cuánta le queda guardada**, y que la persona pueda verlo y
+pedir una porción desde una **página web en el celular**.
 
 | Pregunta del sistema | Cómo la responde | Tipo |
 |---|---|---|
 | ¿Cuánta comida cayó en el plato? | Celda de carga de 500 g + amplificador HX711 | Medición real |
 | ¿Cuánta comida queda en la tolva? | Potenciómetro que simula un sensor de nivel | Simulado |
 | ¿Está encendido el motor? | LED RGB de la placa en blanco | Simulado |
-| ¿Quién recibe la información? | Una ESP32-C3 conectada al nodo | Fase 2 |
+| ¿Cómo llega al usuario? | Red Thread → ESP32-C3 (con una C6 como radio) → página web | Fase 2 |
 
 > **Analogía:** la tolva es el tanque de gasolina y el plato es el vaso que llenas. El
 > potenciómetro hace de aguja de gasolina y la celda de carga es la báscula bajo el vaso.
@@ -49,6 +49,39 @@ dispositivo.
 ---
 
 ## 🧭 Arquitectura
+
+### Sistema completo: 3 ESP32-C6 + 1 ESP32-C3
+
+```mermaid
+flowchart LR
+    subgraph THREAD["Red Thread · CoAP + CBOR"]
+        S["① Nodo sensor<br/>ESP32-C6"]
+        C["② Cliente<br/>ESP32-C6"]
+        R["③ Radio RCP<br/>ESP32-C6"]
+    end
+    H["④ Host + web<br/>ESP32-C3"]
+    P["📱 Navegador"]
+    S <-.-> C
+    S <-.-> R
+    R <-- "UART · Spinel" --> H
+    H <-- "Wi-Fi · HTTP" --> P
+```
+
+| Placa | Rol |
+|---|---|
+| ① ESP32-C6 | Mide el plato y la tolva, ejecuta los dispensados y los publica por CoAP |
+| ② ESP32-C6 | Cliente CoAP: consulta al nodo y le envía órdenes |
+| ③ ESP32-C6 | Solo radio (RCP, firmware `lab5_rcp` del curso): le presta su radio Thread a la C3 |
+| ④ ESP32-C3 | Corre OpenThread usando la radio de ③, lee al nodo y muestra los datos en una página web por Wi-Fi |
+
+La C3 no tiene radio Thread (802.15.4), así que usa la de una C6 conectada por UART, igual
+que el Border Router del Lab 5. Las pruebas de compilación muestran que la C3 no tiene
+memoria para un Border Router completo, pero sí para una versión reducida (OpenThread +
+Wi-Fi + web, ~89–91 % de su SRAM). 📐 **El diseño completo** (roles, cableado, recursos CoAP
+byte a byte, página web, memoria y plan por fases) está en
+**[docs/arquitectura.md](docs/arquitectura.md)**.
+
+### Dentro del nodo sensor (fase 1)
 
 ```mermaid
 flowchart LR
@@ -69,7 +102,7 @@ flowchart LR
     SC --> FE
     HO --> FE
     FE --> LED
-    FE -. "Fase 2<br/>(enlace por definir)" .-> C3["📡 ESP32-C3<br/>receptor"]
+    FE -. "Fase 2<br/>Thread · CoAP" .-> NET["Red Thread<br/>② cliente · ③④ web"]
 ```
 
 Un hilo de Zephyr (`sampler`) lee los dos sensores cada **500 ms**. Con esas lecturas decide
@@ -87,7 +120,9 @@ calibrar y pedir porciones desde la consola serie.
 | Módulo HX711 | Amplifica la señal de la celda (milivoltios) y la digitaliza a 24 bits |
 | Potenciómetro (≈10 kΩ) | Divisor de voltaje que simula el nivel de la tolva |
 | Protoboard y cables | Conexiones |
-| ESP32-C3 | Receptor de los datos (fase 2) |
+| Segunda ESP32-C6 | Cliente CoAP de la red Thread (fase 2) |
+| Tercera ESP32-C6 | Radio RCP de la C3, unida por UART (fase 2) |
+| ESP32-C3 | Host OpenThread y servidor de la página web por Wi-Fi (fase 2) |
 
 ---
 
@@ -195,6 +230,7 @@ Se escriben en la consola serie (`west espressif monitor`), en el prompt `uart:~
 | `petfeed factor <k>` | Fija el factor de calibración sin recompilar |
 | `petfeed dispense <g>` | Sirve una porción (simulada) |
 | `petfeed cancel` | Cancela el dispensado en curso |
+| `ot state`, `ot ipaddr`, `ot dataset ...` | Comandos de OpenThread para la red Thread (fase 2a) |
 
 Ejemplo de una sesión:
 
@@ -236,12 +272,19 @@ problemas) está en **[docs/guia-paso-a-paso.md](docs/guia-paso-a-paso.md)**.
 
 ## 🗺️ Hoja de ruta
 
-- [x] **Fase 1 · Sensores:** HX711 + celda de carga, potenciómetro en el ADC, tara,
+- [x] **Fase 1 · Firmware del nodo:** HX711 + celda de carga, potenciómetro en el ADC, tara,
       calibración, dispensado simulado y LED de estado
-- [ ] Pruebas en placa y registro de resultados (ruido, deriva, precisión de la báscula)
-- [ ] **Fase 2 · Comunicación:** enviar peso, nivel y eventos de dispensado a la ESP32-C3
-- [ ] Descontar de la tolva lo que se dispensa (el potenciómetro solo "rellena")
-- [ ] Alertas: tolva baja y dispensado incompleto
+- [x] **Fase 1 · Pruebas en placa:** el HX711 responde, la celda reacciona al peso, el
+      potenciómetro barre 0–100 % y el LED cambia de color
+- [ ] Calibrar con un peso de referencia y guardar el factor en `scale.c`
+- [x] **Fase 2 · Diseño:** arquitectura de 4 placas (3× C6 + C3), contratos CoAP y prueba de memoria de la C3 ([arquitectura.md](docs/arquitectura.md))
+- [x] **Fase 2a · Firmware:** OpenThread + servidor CoAP (`/pet/bowl`, `/pet/hopper`, `/act/dispense`) en el nodo sensor ([guía, sección 8](docs/guia-paso-a-paso.md#8-fase-2a-unir-el-nodo-a-la-red-thread))
+- [x] **Nodo C para el dashboard NutriPaw:** CoAPS (DTLS-PSK, UDP 5684) con `/status` en CBOR ([guía, sección 8.3](docs/guia-paso-a-paso.md#83-nodo-c-para-el-dashboard-nutripaw-coaps))
+- [ ] **Pruebas:** nodo C en la red del Border Router, leído por el dashboard
+- [ ] **Fase 2b:** C6 como RCP + C3 como host OpenThread en la misma red
+- [ ] **Fase 2c:** página web en la ESP32-C3
+- [ ] **Fase 2d:** pruebas de punta a punta y medidas para el informe
+- [ ] Mejoras: descontar de la tolva lo dispensado, alertas de tolva baja
 
 <!--
   📸 EVIDENCIAS: cuando tengas fotos o capturas, guárdalas en docs/img/ y descomenta:
@@ -257,14 +300,17 @@ problemas) está en **[docs/guia-paso-a-paso.md](docs/guia-paso-a-paso.md)**.
 petfeed/
 ├── README.md                     ← estás aquí
 ├── docs/
+│   ├── arquitectura.md           diseño del sistema de 4 placas (fase 2)
 │   ├── conexiones.svg            diagrama de conexiones
 │   └── guia-paso-a-paso.md       montaje, compilación, calibración y problemas comunes
 └── firmware/
     └── petfeed_node/             firmware Zephyr de la ESP32-C6
         ├── CMakeLists.txt
-        ├── prj.conf              opciones de Zephyr (ADC, GPIO, shell, LED)
+        ├── prj.conf              opciones de Zephyr (ADC, GPIO, shell, LED, OpenThread, CoAPS)
+        ├── Kconfig               identidad y clave PSK
         ├── boards/
         │   └── esp32c6_devkitc_hpcore.overlay   pines del HX711, canal del ADC y LED
+        ├── sections-ram.ld       lista de recursos CoAP (como en lab4_sensors)
         ├── usb_console.conf      consola por USB (solo Super Mini)
         ├── usb_console.overlay
         └── src/
@@ -272,7 +318,9 @@ petfeed/
             ├── main.c            arranque y LED RGB
             ├── scale.c           driver del HX711 y báscula
             ├── hopper.c          potenciómetro → nivel de la tolva
-            └── feeder.c          hilo de muestreo, dispensado y comandos
+            ├── feeder.c          hilo de muestreo, dispensado y comandos
+            ├── coap_res.c        servidor CoAPS (DTLS-PSK): /status, /pet/bowl, /pet/hopper, /act/dispense
+            └── coaps_client.c    comando "coaps get" para probar (del Lab 6)
 ```
 
 ---
