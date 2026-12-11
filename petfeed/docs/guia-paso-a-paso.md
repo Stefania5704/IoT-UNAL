@@ -1,10 +1,11 @@
-# Guía paso a paso — PetFeed fase 1
+# Guía paso a paso — Nodo C de NutriPaw (sensores)
 
 [← Volver al proyecto](../README.md)
 
-Firmware Zephyr para la ESP32-C6 del dispensador de comida para mascotas. En esta fase
-**no usa radio**: solo lee los dos sensores y simula el dispensado desde el shell. La fase 2
-agrega el enlace con la ESP32-C3.
+Firmware Zephyr del **Nodo C** (sensores) de NutriPaw, en una ESP32-C6. Lee el plato y la
+tolva y los publica por **CoAPS** (DTLS-PSK, UDP 5684) en la red Thread del Border Router,
+donde los consulta el dashboard. Las secciones 1 a 7 cubren los sensores; la sección 8, la
+red y el dashboard.
 
 | Qué simula | Con qué | Dónde en el código |
 |---|---|---|
@@ -250,43 +251,41 @@ potenciómetro al mínimo) el dispensado se rechaza. `petfeed cancel` lo detiene
 | La tolva no cambia al girar | El cursor no está en GPIO2 | La pata central va a GPIO2 |
 | No sale nada por la consola (Super Mini) | Compilado sin `usb_console` | Usa el comando de la Super Mini (sección 4) |
 
-## 8. Fase 2a: unir el nodo a la red Thread
+## 8. Unir el nodo a la red Thread
 
-Desde la fase 2a el firmware incluye **OpenThread** (comandos `ot ...`) y un **servidor
-CoAP** con tres recursos: `/pet/bowl`, `/pet/hopper` y `/act/dispense`.
+El firmware incluye **OpenThread** (comandos `ot ...`) y un **servidor CoAPS** con el
+recurso `/status` para el dashboard (sección 8.3), además de `/pet/bowl`, `/pet/hopper` y
+`/act/dispense`.
 
-### 8.1 Entrar a la red
+### 8.1 Entrar a la red del Border Router
 
-Todas las placas de la red deben tener **el mismo dataset**: canal, PAN ID, Extended PAN ID,
-clave de red y prefijo. Escribe los comandos uno por uno en el monitor (`uart:~$`). Cada uno
-debe responder `Done`:
+Todas las placas deben tener **el mismo dataset** que el Border Router. Quien maneja el
+Border Router lo obtiene con:
 
 ```text
-ot thread stop
-ot ifconfig down
-ot dataset clear
-ot dataset channel <canal>
-ot dataset panid <0x....>
-ot dataset extpanid <16 hex>
-ot dataset networkkey <32 hex>
-ot dataset meshlocalprefix <prefijo>::
-ot dataset commit active
+ot dataset active -x
+```
+
+y lo comparte **como texto** (no como foto: un carácter mal copiado lo invalida). En el
+monitor del nodo, uno por uno:
+
+```text
+ot factoryreset
+ot dataset set active <hex del Border Router>
 ot ifconfig up
 ot thread start
 ```
 
 | Comando | Qué hace |
 |---|---|
-| `ot thread stop` / `ot ifconfig down` | Apaga Thread y la interfaz de radio para poder cambiar la configuración |
-| `ot dataset clear` | Borra el borrador del dataset |
-| `ot dataset channel` | Canal 802.15.4 (11–26). Todas las placas en el mismo |
-| `ot dataset panid` / `extpanid` | Identificadores de la red, como el "nombre" del Wi-Fi |
-| `ot dataset networkkey` | Clave de 128 bits que cifra la red, como la contraseña del Wi-Fi |
-| `ot dataset meshlocalprefix` | Prefijo IPv6 de las direcciones internas de la red |
-| `ot dataset commit active` | Guarda el borrador como dataset activo (queda en la flash) |
-| `ot ifconfig up` / `ot thread start` | Enciende la radio y se une a la red, o la crea si nadie la tiene |
+| `ot factoryreset` | Borra la red anterior guardada en la flash y reinicia la placa. Espera a ver `uart:~$` otra vez |
+| `ot dataset set active <hex>` | Carga de una vez canal, PAN ID, clave de red y prefijo |
+| `ot ifconfig up` / `ot thread start` | Enciende la radio y se une a la red |
 
-⚠️ **No subas la clave de red a GitHub.** Es la contraseña de su red Thread.
+El dataset queda guardado: después de un reinicio solo hacen falta `ot ifconfig up` y
+`ot thread start`.
+
+⚠️ **No subas el dataset ni la clave de red a GitHub.**
 
 ### 8.2 Comprobar
 
@@ -295,9 +294,9 @@ ot state        → child, router o leader (si dice detached, aún no encuentra 
 ot ipaddr       → direcciones IPv6 del nodo
 ```
 
-En el log también aparece `Rol Thread: ...` cada vez que cambia. La dirección que conviene
-compartir con las otras placas es la que empieza con el prefijo mesh-local y **no** contiene
-`ff:fe00` (la ML-EID, que no cambia aunque cambie el rol).
+En el log también aparece `Rol Thread: ...` cada vez que cambia. La dirección para el
+dashboard es la **OMR**, que empieza por el prefijo del Border Router (`fdab:...`): se puede
+alcanzar desde la red Wi-Fi.
 
 ### 8.3 Nodo C para el dashboard NutriPaw (CoAPS)
 
