@@ -47,8 +47,8 @@ porción desde un dashboard**, todo por una red inalámbrica cifrada.
 |---|---|---|
 | ¿Cuánta comida hay en el plato? | Celda de carga de 500 g + HX711 en el **Nodo C** | Medición real |
 | ¿Cuánta comida queda en la tolva? | Sensor de nivel en el **Nodo C** | Potenciómetro (simulado) |
-| ¿Cómo se sirve una porción? | Válvula controlada por el **Nodo S** | LED en GPIO22 (simulado) |
-| ¿Cómo lo ve y lo controla el cuidador? | **Dashboard NutriPaw**, a través del **Border Router** | `dashboard_nutripaw.py` en un PC |
+| ¿Cómo se sirve una porción? | Compuerta movida por un servo en el **Nodo S** | Servo por PWM en GPIO22 |
+| ¿Cómo lo ve y lo controla el cuidador? | **Dashboard NutriPaw**, a través del **Border Router** | Panel web (Flask) en un PC |
 | ¿Cómo se sabe que un sensor falló? | Autodiagnóstico: `hx711_cal` y `pot_ok` | Real |
 
 ---
@@ -64,11 +64,11 @@ flowchart LR
 
     subgraph BR["Border Router OpenThread"]
         RCP["ESP32-C6<br/>radio (RCP)"]
-        HOST["ESP32-C3<br/>host + Wi-Fi"]
+        HOST["ESP32-S3<br/>host + Wi-Fi"]
         RCP <-- "UART" --> HOST
     end
 
-    DASH["💻 Dashboard<br/>dashboard_nutripaw.py"]
+    DASH["💻 Dashboard web<br/>dashboard_nutripaw.py"]
 
     C <-.-> RCP
     S <-.-> RCP
@@ -77,34 +77,39 @@ flowchart LR
 
 | Bloque | Qué hace |
 |---|---|
-| **Nodo C** (sensores) | Mide el peso del plato (HX711) y el nivel de la tolva (potenciómetro). Publica todo en `GET /status` |
-| **Nodo S** (actuador) | Abre y cierra la válvula del dispensador: `PUT /act/dispense`, `PUT /act/stop`, `GET /food/status` |
-| **Border Router** | Forma la red Thread, anuncia el prefijo `fdab::/64` y enruta entre Thread y Wi-Fi |
-| **Dashboard** | Consulta a los nodos por CoAPS, muestra los datos y envía las órdenes |
+| **Nodo C** (sensores) | Mide el peso del plato (HX711) y el nivel de la tolva (potenciómetro). Publica todo en `GET /telemetry/status` (también `/status`) |
+| **Nodo S** (actuador) | Mueve la compuerta con un servo: `PUT /act/dispense` la abre y **se cierra sola a los 3 s**; `PUT /act/stop` la cierra de inmediato |
+| **Border Router** | ESP32-S3 + ESP32-C6 (RCP). Forma la red Thread, anuncia el prefijo `fdab:819c:92ef:1::/64` y enruta entre Thread y Wi-Fi |
+| **Dashboard** | Panel web en Python: consulta a los nodos por CoAPS, muestra los datos, guarda el historial y envía las órdenes |
 
 **Seguridad:** los dos nodos son servidores **CoAPS** (DTLS 1.2 con clave precompartida) en
 el puerto **UDP 5684**, con identidad PSK `soilsense-pilot`. Solo quien tiene la clave puede
 leer los datos o abrir la válvula.
 
-📐 **El diseño completo** (red, seguridad, contrato CBOR de cada recurso, secuencia de un
-dispensado y diferencias entre prototipo y producto) está en
-**[docs/arquitectura.md](docs/arquitectura.md)**.
+| Para ver… | Abre |
+|---|---|
+| El diseño completo: red, seguridad, contrato CBOR, secuencia de un dispensado | 📐 [docs/arquitectura.md](docs/arquitectura.md) |
+| El Nodo C (sensores) | 🟢 [firmware/petfeed_node](firmware/petfeed_node) y [docs/guia-paso-a-paso.md](docs/guia-paso-a-paso.md) |
+| El Nodo S (actuador) | 🔵 [firmware/node_s_actuator](firmware/node_s_actuator) |
+| El Border Router | 🌐 [docs/border-router.md](docs/border-router.md) |
+| El dashboard | 💻 [dashboard](dashboard) |
 
 ---
 
 ## 🔄 Funcionamiento de punta a punta
 
-1. **Monitoreo:** el dashboard pide `/status` al Nodo C (en las pruebas, cada ~10 s) y
+1. **Monitoreo:** el dashboard pide `/telemetry/status` al Nodo C (en las pruebas, cada ~10 s) y
    recibe un mapa CBOR de 57 bytes:
 
    ```text
    {"plate_g": 49.1, "tank_g": 1875.0, "hx711_cal": true, "pot_ok": true, "dispensing": false}
    ```
 
-2. **Servir:** el cuidador pide una porción → el dashboard envía `PUT /act/dispense` al
-   Nodo S → la válvula (LED) se abre.
-3. **Seguimiento:** el dashboard ve subir `plate_g` en el Nodo C.
-4. **Cierre:** el dashboard envía `PUT /act/stop` → la válvula se cierra.
+2. **Servir:** el Nodo S recibe `PUT /act/dispense`, abre la compuerta y **la cierra solo a
+   los 3 s** (nunca más de 5 s).
+3. **Seguimiento:** durante el dispensado, el dashboard consulta cada ~250 ms y verifica
+   que `plate_g` realmente suba.
+4. **Parada de emergencia:** el dashboard envía `PUT /act/stop` directo al Nodo S.
 5. **Diagnóstico:** si `hx711_cal` o `pot_ok` pasan a `false`, el dashboard sabe que un
    sensor falló o quedó sin calibrar, sin que nadie tenga que ir al comedero.
 
@@ -121,11 +126,11 @@ Evidencia del monitoreo, en el log del Nodo C:
 | Bloque | Componentes |
 |---|---|
 | **Nodo C** | ESP32-C6 · celda de carga tipo barra de 500 g · módulo HX711 · potenciómetro ≈10 kΩ · protoboard y cables |
-| **Nodo S** | ESP32-C6 · LED con resistencia en GPIO22 (representa la válvula) |
-| **Border Router** | ESP32-C6 como radio (RCP) · ESP32-C3 con Wi-Fi · 3 cables UART (TX, RX, GND) |
-| **Dashboard** | PC en la misma red Wi-Fi que el Border Router |
+| **Nodo S** | ESP32-C6 · servo de la compuerta por PWM en GPIO22 |
+| **Border Router** | ESP32-S3 con Wi-Fi (host) · ESP32-C6 como radio (RCP) · cables UART (TX, RX, GND) |
+| **Dashboard** | PC con Python 3 en la misma red que el Border Router |
 
-Total: **3 ESP32-C6 + 1 ESP32-C3**.
+Total: **3 ESP32-C6 + 1 ESP32-S3**.
 
 ---
 
@@ -265,24 +270,41 @@ En la consola serie del Nodo C (`west espressif monitor`), prompt `uart:~$`:
 
 ## 🚀 Puesta en marcha
 
-**Orden de encendido:** primero el Border Router, después los nodos y por último el dashboard.
+**Orden de encendido:** Border Router → Nodo C y Nodo S → dashboard.
 
-### 1. Compilar y flashear el Nodo C
+### 1. Border Router
 
-Requisito: el entorno Zephyr del curso en `~/zephyrproject`
-([setup del curso](https://github.com/saacifuentesmu/4201327-iot_systems_design/blob/main/docs/setup.md)).
+Firmware `lab5_border_router` (ESP32-S3) y `lab5_rcp` (ESP32-C6) del curso. En su consola,
+`ot state` debe decir `leader`. Ver [docs/border-router.md](docs/border-router.md).
+
+### 2. Nodo C (sensores)
 
 ```bash
 source ~/zephyrproject/env.sh
 cd petfeed/firmware/petfeed_node
 west build -p always -b esp32c6_devkitc/esp32c6/hpcore .
-west flash
-west espressif monitor
+west flash --esp-device /dev/ttyACM0
+west espressif monitor -p /dev/ttyACM0
 ```
 
-### 2. Unir cada nodo a la red del Border Router
+Guía completa (montaje, calibración, problemas comunes):
+[docs/guia-paso-a-paso.md](docs/guia-paso-a-paso.md).
 
-En el Border Router: `ot dataset active -x` (copiar el resultado como texto). En cada nodo:
+### 3. Nodo S (actuador)
+
+```bash
+cd petfeed/firmware/node_s_actuator
+cp secrets.conf.example secrets.conf
+west build -p always -b esp32c6_devkitc/esp32c6/hpcore . -- \
+  -DEXTRA_CONF_FILE=secrets.conf -DEXTRA_DTC_OVERLAY_FILE=petfeed.overlay
+west flash --esp-device /dev/ttyACM0
+```
+
+Detalles en [firmware/node_s_actuator](firmware/node_s_actuator).
+
+### 4. Unir los dos nodos a la red
+
+En la consola de cada nodo, con el dataset del Border Router (`ot dataset active -x`):
 
 ```text
 ot factoryreset
@@ -291,28 +313,34 @@ ot ifconfig up
 ot thread start
 ```
 
-Verificar con `ot state` (`child` o `router`) y `ot ipaddr` (dirección `fdab:...`).
+Verificar con `ot state` (`child` o `router`) y anotar la dirección `fdab:...` de
+`ot ipaddr`. Tras un reinicio solo hacen falta `ot ifconfig up` y `ot thread start`.
 
-### 3. Conectar el dashboard
+### 5. Dashboard
 
-Configurar en `dashboard_nutripaw.py` las direcciones `fdab:...` del Nodo C y del Nodo S.
+```bash
+cd petfeed/dashboard
+pip install -r requirements.txt
+sudo ip -6 route replace fdab:819c:92ef:1::/64 via <link-local del Border Router> dev <interfaz>
+python3 dashboard_nutripaw.py --host-c <IPv6 del Nodo C> --host-s <IPv6 del Nodo S>
+```
 
-📘 **Guía completa del Nodo C** (materiales, montaje, calibración, Super Mini y problemas
-comunes): **[docs/guia-paso-a-paso.md](docs/guia-paso-a-paso.md)**.
+Abrir **http://localhost:8050**. Detalles en [dashboard](dashboard).
 
 ---
 
 ## 📊 Estado del proyecto
 
 - [x] **Nodo C · sensores:** driver del HX711, potenciómetro en el ADC, tara, calibración y LED de estado
-- [x] **Nodo C · red:** OpenThread con SLAAC (dirección `fdab:` del Border Router)
-- [x] **Nodo C · seguridad:** servidor CoAPS (DTLS-PSK, UDP 5684) con `/status` en CBOR y `/.well-known/core`
-- [x] **Integración:** el dashboard lee `/status` del Nodo C por CoAPS (respuestas `2.05` cada ~10 s)
-- [x] **Nodo S:** válvula simulada con LED en GPIO22 (`/food/status`, `/act/dispense`, `/act/stop`)
-- [x] **Border Router:** red Thread conectada a Wi-Fi
-- [ ] Calibración repetible de la báscula (revisar el montaje en voladizo y guardar el factor en `scale.c`)
-- [ ] Agregar a este repositorio el firmware del Nodo S y `dashboard_nutripaw.py`
-- [ ] Mejoras: válvula real, sensor de nivel real, clave por instalación y actualización OTA
+- [x] **Nodo C · red y seguridad:** OpenThread con SLAAC y servidor CoAPS (DTLS-PSK) con `/telemetry/status` en CBOR
+- [x] **Nodo S · actuador:** servo en GPIO22, cierre automático a los 3 s, limitador de peticiones y watchdog
+- [x] **Border Router:** ESP32-S3 + ESP32-C6 (RCP), prefijo OMR `fdab:819c:92ef:1::/64`
+- [x] **Dashboard:** panel web con monitoreo, historial, parada de emergencia y diagnóstico
+- [x] **Integración:** el dashboard lee el Nodo C por CoAPS (respuestas `2.05` cada ~10 s)
+- [ ] Nodo C: exponer `/control/auto` y `/control/manual` para el modo automático y el botón "servir" del dashboard
+- [ ] Calibración repetible de la báscula (montaje en voladizo) y guardada en el equipo
+- [ ] Reconexión automática a Thread después de un corte de luz
+- [ ] Clave por instalación y actualización de firmware remota (OTA)
 
 <!--
   📸 EVIDENCIAS: cuando tengas fotos o capturas, guárdalas en docs/img/ y descomenta:
@@ -330,10 +358,16 @@ petfeed/
 ├── README.md                     ← estás aquí
 ├── docs/
 │   ├── arquitectura.md           sistema completo: red, seguridad, contrato CBOR, secuencias
+│   ├── border-router.md          Border Router: hardware, red, verificación y rutas
 │   ├── conexiones.svg            diagrama de conexiones del Nodo C
-│   └── guia-paso-a-paso.md       montaje, compilación, calibración y problemas comunes
+│   └── guia-paso-a-paso.md       Nodo C: montaje, compilación, calibración y problemas comunes
+├── dashboard/                    panel web (Python + Flask)
+│   ├── dashboard_nutripaw.py
+│   ├── coaps.py                  cliente CoAP sobre DTLS-PSK
+│   └── requirements.txt
 └── firmware/
-    └── petfeed_node/             firmware Zephyr del Nodo C (ESP32-C6)
+    ├── node_s_actuator/          firmware Zephyr del Nodo S (servo, ESP32-C6)
+    └── petfeed_node/             firmware Zephyr del Nodo C (sensores, ESP32-C6)
         ├── CMakeLists.txt
         ├── prj.conf              opciones de Zephyr (ADC, GPIO, shell, LED, OpenThread, CoAPS)
         ├── Kconfig               identidad y clave PSK

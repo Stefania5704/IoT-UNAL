@@ -18,7 +18,7 @@ Universidad Nacional de Colombia · Sede Manizales · Ingeniería Electrónica
 
 | Proyecto | Descripción | Hardware | Estado |
 |---|---|---|---|
-| [🐾 NutriPaw](petfeed/) | Comedero inteligente para mascotas: báscula en el plato, nivel de la tolva y válvula controlada desde un dashboard, sobre Thread con CoAPS (DTLS-PSK) y Border Router | 3× ESP32-C6, ESP32-C3, HX711, celda de 500 g, potenciómetro | 🟢 Integrado con el dashboard |
+| [🐾 NutriPaw](petfeed/) | Comedero inteligente para mascotas: báscula en el plato, nivel de la tolva y compuerta con servo controlada desde un dashboard web, sobre Thread con CoAPS (DTLS-PSK) y Border Router | 3× ESP32-C6, ESP32-S3, HX711, celda de 500 g, potenciómetro, servo | 🟢 Integrado con el dashboard |
 
 <!-- Para agregar un proyecto o laboratorio nuevo: crea su carpeta y añade una fila a esta tabla. -->
 

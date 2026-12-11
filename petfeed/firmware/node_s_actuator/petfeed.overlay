@@ -1,0 +1,22 @@
+#include <zephyr/dt-bindings/pinctrl/esp32c6-pinctrl.h>
+
+/* GPIO22: salida PWM del servo, canal 0 del LEDC. */
+&pinctrl {
+    petfeed_pwm: petfeed_pwm {
+        group1 {
+            pinmux = <LEDC_CH0_GPIO22>;
+            output-enable;
+        };
+    };
+};
+&ledc0 {
+    status = "okay";
+    pinctrl-0 = <&petfeed_pwm>;
+    pinctrl-names = "default";
+    #address-cells = <1>;
+    #size-cells = <0>;
+    channel0@0 {
+        reg = <0>;
+        timer = <0>;
+    };
+};
